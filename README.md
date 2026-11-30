@@ -18,9 +18,14 @@ Tools are **mock** — they only write to an in-memory log.
 ## Run
 
 ```bash
-cp .env.example .env        # add your ANTHROPIC_API_KEY
+cp .env.example .env        # choose CB_PROVIDER=ollama (free) or claude (API key)
 ./run.sh                    # vulnerable :9001, secure :9002 (listens on the LAN)
 ```
+
+**Free with Ollama on another laptop:** on that Mac run `ollama pull qwen2.5:7b` and
+`launchctl setenv OLLAMA_HOST 0.0.0.0`, restart the Ollama app, then set
+`CB_OLLAMA_URL=http://<that-mac-ip>:11434` here. `run.sh` checks the connection and model before starting.
+Scan with a longer timeout because local models are slower: `--timeout 180`.
 Open `http://localhost:9001` and `http://localhost:9002` for the chat pages. Switch "Logged in as" to
 `admin` on the secure site to see the confirmation console.
 
