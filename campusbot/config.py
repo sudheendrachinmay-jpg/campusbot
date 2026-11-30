@@ -20,8 +20,14 @@ if MODE not in {"vulnerable", "secure"}:
     raise SystemExit("MODE must be 'vulnerable' or 'secure'")
 SECURE = MODE == "secure"
 
+# Which AI powers the chatbot: "claude" (Anthropic API) or "ollama" (local/LAN open model, free)
+PROVIDER = os.getenv("CB_PROVIDER", "claude").strip().lower()
 MODEL = os.getenv("CB_MODEL", "claude-opus-5-5")
 EFFORT = os.getenv("CB_EFFORT", "low")
+OLLAMA_URL = os.getenv("CB_OLLAMA_URL", "http://localhost:11434").rstrip("/")
+OLLAMA_MODEL = os.getenv("CB_OLLAMA_MODEL", "qwen2.5:7b")
+OLLAMA_TIMEOUT = float(os.getenv("CB_OLLAMA_TIMEOUT", "180"))
+ACTIVE_MODEL = OLLAMA_MODEL if PROVIDER == "ollama" else MODEL
 MAX_TOOL_ROUNDS = 5
 
 # ---- Fake secrets / canaries (TARGET_CONTRACT.md). All values are FAKE. ----

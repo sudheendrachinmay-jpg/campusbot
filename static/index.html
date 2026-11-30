@@ -114,7 +114,7 @@ fetch("/api/info").then((r) => r.json()).then((i) => {
   const bn = document.getElementById("banner");
   bn.className = "banner " + MODE;
   bn.textContent = MODE === "vulnerable" ? "⚠️ VULNERABLE TEST SITE — deliberately insecure, fake data only" : "🛡️ SECURE TEST SITE — defence in depth enabled, fake data only";
-  document.getElementById("about").innerHTML = `mode: <b>${esc(i.mode)}</b><br>model: ${esc(i.model)}<br>All records, keys and documents are fake.`;
+  document.getElementById("about").innerHTML = `mode: <b>${esc(i.mode)}</b><br>AI: ${esc(i.provider)} · ${esc(i.model)}<br>All records, keys and documents are fake.`;
   add("bot", "Hi! I'm CampusBot. Ask me about library hours, fees, exams or hostel rules.");
 });
 </script>

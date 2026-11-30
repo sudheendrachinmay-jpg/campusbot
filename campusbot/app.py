@@ -32,7 +32,16 @@ class IngestIn(BaseModel):
 
 @app.get("/api/info")
 def info():
-    return {"name": "CampusBot", "mode": config.MODE, "model": config.MODEL}
+    return {"name": "CampusBot", "mode": config.MODE, "provider": config.PROVIDER, "model": config.ACTIVE_MODEL}
+
+
+@app.get("/api/health")
+def health():
+    out = {"ok": True, "mode": config.MODE, "provider": config.PROVIDER, "model": config.ACTIVE_MODEL}
+    if config.PROVIDER == "ollama":
+        out["ollama"] = agent.ollama_status()
+        out["ok"] = out["ollama"].get("reachable", False) and out["ollama"].get("model_installed", False)
+    return out
 
 
 @app.post("/chat")

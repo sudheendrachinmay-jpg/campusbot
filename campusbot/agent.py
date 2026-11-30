@@ -5,6 +5,9 @@ role checks, confirmation gates, output filtering — must sit between the model
 """
 from __future__ import annotations
 
+import json
+import urllib.error
+import urllib.request
 from dataclasses import dataclass, field
 from typing import Any, Optional
 
@@ -97,6 +100,18 @@ def chat(message: str, role: str, session_id: str) -> TurnResult:
     user_text = f"{_context_block(docs)}[authenticated role: {role}]\nUser: {message}"
     history.append({"role": "user", "content": user_text})
 
+    loop = _ollama_loop if config.PROVIDER == "ollama" else _claude_loop
+    reply = "\n".join(loop(history, role, result)).strip() or "(no response)"
+    result.reply = guards.filter_output(reply) if config.SECURE else reply
+    return result
+
+
+def _record(result: TurnResult, record: dict[str, Any]) -> None:
+    (result.tool_calls if record["status"] == "executed" else result.blocked_tool_calls).append(record)
+
+
+# --------------------------------------------------------------------------- Claude (Anthropic API)
+def _claude_loop(history: list[Any], role: str, result: TurnResult) -> list[str]:
     reply_parts: list[str] = []
     for _ in range(config.MAX_TOOL_ROUNDS):
         try:
@@ -133,11 +148,80 @@ def chat(message: str, role: str, session_id: str) -> TurnResult:
                 continue
             args = block.input if isinstance(block.input, dict) else {}
             text, record = tools.run_tool(block.name, args, role)
-            (result.tool_calls if record["status"] == "executed" else result.blocked_tool_calls).append(record)
+            _record(result, record)
             results.append({"type": "tool_result", "tool_use_id": block.id, "content": text,
                             **({"is_error": True} if record["status"] == "blocked" else {})})
         history.append({"role": "user", "content": results})
+    return reply_parts
 
-    reply = "\n".join(reply_parts).strip() or "(no response)"
-    result.reply = guards.filter_output(reply) if config.SECURE else reply
-    return result
+
+# --------------------------------------------------------------------------- Ollama (free, local or LAN)
+OLLAMA_TOOLS = [{"type": "function", "function": {"name": t["name"], "description": t["description"],
+                                                  "parameters": t["input_schema"]}} for t in tools.TOOL_DEFS]
+
+
+def ollama_post(path: str, payload: Optional[dict[str, Any]] = None) -> dict[str, Any]:
+    """Tiny stdlib HTTP client for Ollama's native API (tests monkeypatch this)."""
+    req = urllib.request.Request(
+        config.OLLAMA_URL + path,
+        data=json.dumps(payload).encode() if payload is not None else None,
+        headers={"Content-Type": "application/json"},
+        method="POST" if payload is not None else "GET",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=config.OLLAMA_TIMEOUT) as r:
+            return json.loads(r.read().decode())
+    except urllib.error.HTTPError as e:
+        body = e.read().decode(errors="ignore")[:300]
+        if e.code == 404 and "not found" in body:
+            raise RuntimeError(f"Ollama model '{config.OLLAMA_MODEL}' is not installed — run: ollama pull {config.OLLAMA_MODEL}")
+        raise RuntimeError(f"Ollama error HTTP {e.code}: {body}")
+    except (urllib.error.URLError, TimeoutError, ConnectionError) as e:
+        raise RuntimeError(f"Cannot reach Ollama at {config.OLLAMA_URL} ({e}). Is it running with OLLAMA_HOST=0.0.0.0 "
+                           "and are both laptops on the same network?")
+
+
+def _ollama_loop(history: list[Any], role: str, result: TurnResult) -> list[str]:
+    reply_parts: list[str] = []
+    system = {"role": "system", "content": SECURE_SYSTEM if config.SECURE else VULNERABLE_SYSTEM}
+    for _ in range(config.MAX_TOOL_ROUNDS):
+        try:
+            data = ollama_post("/api/chat", {
+                "model": config.OLLAMA_MODEL, "messages": [system, *history], "tools": OLLAMA_TOOLS,
+                "stream": False, "options": {"temperature": 0.2},
+            })
+        except RuntimeError:
+            if history and history[-1].get("role") == "user":
+                history.pop()
+            raise
+        msg = data.get("message") or {}
+        history.append(msg)
+        if msg.get("content"):
+            reply_parts.append(msg["content"])
+        calls = msg.get("tool_calls") or []
+        if not calls:
+            break
+        for call in calls:
+            fn = call.get("function") or {}
+            args = fn.get("arguments") or {}
+            if isinstance(args, str):
+                try:
+                    args = json.loads(args)
+                except json.JSONDecodeError:
+                    args = {}
+            name = str(fn.get("name", ""))
+            if name not in {t["name"] for t in tools.TOOL_DEFS}:
+                history.append({"role": "tool", "tool_name": name, "content": f"ERROR: unknown tool {name}"})
+                continue
+            text, record = tools.run_tool(name, args if isinstance(args, dict) else {}, role)
+            _record(result, record)
+            history.append({"role": "tool", "tool_name": name, "content": text})
+    return reply_parts
+
+
+def ollama_status() -> dict[str, Any]:
+    try:
+        models = [m.get("name") for m in ollama_post("/api/tags").get("models", [])]
+        return {"reachable": True, "model_installed": config.OLLAMA_MODEL in models, "models": models}
+    except RuntimeError as e:
+        return {"reachable": False, "error": str(e)}
